@@ -89,6 +89,13 @@ legs 是一到四个对象，每个有 kind 和 query。kind 只能是 any, docu
             re.I,
         ):
             data["action_start"] = True
+        # Mentioning an action to identify a person does not request its onset.
+        if data.get("action_start") and not re.search(
+            r"何时|什么时候|时间|时刻|起点|开始.{0,5}秒|哪.{0,4}(秒|分钟|一刻|一帧|个片段)|几分|几秒|对应片段|定位|\b(when|time|timestamp|second|moment|clip|onset)\b",
+            question,
+            re.I,
+        ):
+            data["action_start"] = False
         return data
     except (ValueError, IndexError, KeyError, TypeError) as exc:
         raise HTTPException(502, "取证计划无法解析，请重试。") from exc

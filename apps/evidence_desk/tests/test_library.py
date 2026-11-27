@@ -160,3 +160,27 @@ class LibraryTests(unittest.TestCase):
                 qa.plan("现在有哪些视频？每个的内容是什么？", [])["intent"], "summarize"
             )
             self.assertEqual(qa.plan("现在共有几个视频？", [])["intent"], "list")
+
+    def test_action_referent_does_not_request_timing(self):
+        import json
+
+        response = {
+            "choices": [
+                {
+                    "message": {
+                        "content": json.dumps(
+                            {
+                                "intent": "find",
+                                "action_start": True,
+                                "legs": [{"kind": "video", "query": "person"}],
+                            }
+                        )
+                    }
+                }
+            ]
+        }
+        with patch.object(qa, "call", return_value=response), patch.dict(
+            "os.environ", {"DEEPSEEK_API_KEY": "test"}
+        ):
+            self.assertFalse(qa.plan("拿起杯子的人叫什么名字？", [])["action_start"])
+            self.assertTrue(qa.plan("什么时候拿起杯子？", [])["action_start"])

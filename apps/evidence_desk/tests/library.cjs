@@ -208,8 +208,10 @@ async function run() {
             ),
           );
         }
-        if (id === "unknown")
+        if (id === "unknown") {
           assert.match(data.answer, /不足|无法|不能|缺少|没有|未提供/);
+          assert.doesNotMatch(data.answer, /· \d+(?:\.\d+)?–\d+(?:\.\d+)? 秒/);
+        }
         record.passed = true;
       } catch (err) {
         record.error = err.message;
