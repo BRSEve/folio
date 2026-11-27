@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#f7f7f2" />
+    <title>证据工作台 · Folio</title>
+    <link rel="stylesheet" href="/desk.css" />
+    <script defer src="/conversations.js"></script>
+    <script defer src="/desk.js"></script>
+  </head>
+  <body>
+    <aside class="rail">
+      <a class="brand" href="#files" aria-label="Folio 文件库"
+        ><span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i></span
+        >Folio<span class="brand-dot">.</span></a
+      >
+      <div class="rail-label">工作空间</div>
+      <nav>
+        <a href="#files" id="nav-files"
+          ><span data-icon="library"></span>文件库</a
+        >
+        <a href="#ask" id="nav-ask"><span data-icon="chat"></span>证据问答</a>
+      </nav>
+      <div class="rail-foot">
+        <span data-icon="layers"></span>
+        <div>Graphon Cloud<small>共享文件库</small></div>
+      </div>
+    </aside>
+    <main>
+      <header class="top">
+        <span class="crumb"
+          >Folio 工作台 <b>/</b> <strong id="crumb"></strong></span
+        ><span class="privacy"><span data-icon="lock"></span>共享文件库</span>
+      </header>
+      <div class="wrap">
+        <div id="notice" role="status" hidden></div>
+        <section id="files-view">
+          <div class="page-title">
+            <div>
+              <h1>文件库</h1>
+              <p>管理原始文件，跟踪 Graphon 的索引进度。</p>
+            </div>
+            <button type="button" id="refresh" class="subtle">
+              <span data-icon="refresh"></span>刷新
+            </button>
+          </div>
+          <div class="overview" aria-label="文件统计">
+            <div>
+              <span class="metric-icon" data-icon="library"></span>
+              <dl>
+                <dt>全部文件</dt>
+                <dd id="total">—</dd>
+              </dl>
+            </div>
+            <div>
+              <span class="metric-icon mint" data-icon="check"></span>
+              <dl>
+                <dt>已索引</dt>
+                <dd id="ready">—</dd>
+              </dl>
+            </div>
+            <div>
+              <span class="metric-icon amber" data-icon="clock"></span>
+              <dl>
+                <dt>处理中</dt>
+                <dd id="pending">—</dd>
+              </dl>
+            </div>
+          </div>
+          <div id="drop" class="upload-panel">
+            <div>
+              <div class="upload-icon" data-icon="upload"></div>
+              <h2>添加文件</h2>
+              <p>将文件拖到这里，或从设备选择。单个文件上限 100 MiB。</p>
+              <button type="button" id="choose" class="primary">
+                <span data-icon="plus"></span>选择文件
+              </button>
+            </div>
+            <div class="paper-art" aria-hidden="true">
+              <div class="sheet back"></div>
+              <div class="sheet mid"></div>
+              <div class="sheet front">
+                <i></i><b></b><b></b><b></b><em></em>
+              </div>
+            </div>
+          </div>
+          <input type="file" id="picker" multiple hidden />
+          <div id="uploads" aria-live="polite"></div>
+          <div class="list-head">
+            <h2>文件列表</h2>
+            <label class="filter"
+              ><span data-icon="search"></span
+              ><input
+                id="filter"
+                type="search"
+                placeholder="筛选文件名"
+                aria-label="筛选文件名"
+            /></label>
+          </div>
+          <div class="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>文件名</th>
+                  <th>索引状态</th>
+                  <th>大小</th>
+                  <th>上传时间</th>
+                  <th><span class="sr-only">操作</span></th>
+                </tr>
+              </thead>
+              <tbody id="rows"></tbody>
+            </table>
+            <div class="empty" id="empty">正在读取文件…</div>
+          </div>
+          <button id="more" class="subtle" hidden>加载更多</button>
+          <section id="people" aria-live="polite" hidden></section>
+        </section>
+        <section id="ask-view" hidden>
+          <div class="page-title">
+            <div>
+              <h1>证据问答</h1>
+              <p>聊天保存在当前浏览器。回答中的引用可打开当时的文件版本。</p>
+            </div>
+          </div>
+          <button
+            class="subtle"
+            id="toggle-chats"
+            aria-expanded="false"
+            aria-controls="chat-sidebar"
+          >
+            聊天列表
+          </button>
+          <div class="ask-layout">
+            <aside id="chat-sidebar" class="sources" aria-label="聊天列表">
+              <button class="primary" id="new-chat">
+                <span data-icon="plus"></span>新建聊天
+              </button>
+              <nav id="chat-list" aria-label="已保存的聊天"></nav>
+            </aside>
+            <div class="conversation">
+              <header class="conversation-head">
+                <h2 id="chat-title">新聊天</h2>
+                <div>
+                  <button class="small-action" id="rename-chat">重命名</button>
+                  <button class="small-action" id="delete-chat">
+                    删除聊天
+                  </button>
+                </div>
+              </header>
+              <div id="turns"></div>
+              <form id="ask-form" class="ask-card">
+                <label for="scope">证据范围</label
+                ><select id="scope">
+                  <option value="">全库 · Graphon 混合检索</option>
+                </select>
+                <label for="question">你的问题</label
+                ><textarea
+                  id="question"
+                  maxlength="4000"
+                  required
+                  placeholder="这些文件中记录了什么？"
+                ></textarea>
+                <div class="form-foot">
+                  <span>DeepSeek V4.1 Flash</span
+                  ><button class="primary" id="send" type="submit" disabled>
+                    提问 <span data-icon="arrow"></span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </body>
+</html>
