@@ -45,7 +45,7 @@ unset FOLIO_LAN_IP
 
 - 文件库支持拖放和多选上传，单文件上限为 100 MiB。文件行展示 Graphon 的索引状态、索引错误、下载和移除确认。文件使用独立 UUID。移除影响所有库访问者。
 - 证据问答支持新建、切换、重命名、删除会话。手机点「聊天列表」展开或收起。会话、草稿、已选文件与每条回答的证据保存在该浏览器的 IndexedDB 中，上次选中的会话保存在同源本地存储中。不同设备、浏览器配置和访问地址的聊天分别保存。清除站点数据会删除本地聊天。
-- 后端按请求使用当前会话最近八轮完整问答来理解追问。全库模式使用 Graphon 混合检索，限定 `desk/` 前缀，读取最多八个索引片段。小型 UTF-8 文本可以直接精读。回答引用保留原始键、版本和片段，当次读取的证据文本同会话保存。打开原件始终请求记录的版本，仍需 Graphon 保留该版本。
+- 后端按请求使用当前会话最近八轮完整问答来理解追问。默认「全库问答」使用 DeepSeek 规划清点、逐文件概述或内容取证。清点遍历 `desk/` 清单的全部分页，按文件键计数；逐项概述记录每个原件的摘要或失败原因。内容问题按取证对象分别做 Graphon Cloud 混合检索，再按命中版本读取原件、转写或正文。小型 UTF-8 文本可以直接精读。回答引用保留原始键、版本和片段，当次读取的证据文本同会话保存。打开原件始终请求记录的版本，仍需 Graphon 保留该版本。
 - 选中 JPG、PNG、WebP、MP4、WebM 或 MOV 后可以直接问画面问题。后端先按键和版本查 Graphon 的相关片段，读取可用索引文字；同时读取同一版本的原件。图片缩放后交给 DeepSeek；视频根据索引时间段和视频时间线选取最多 20 个采样帧，以真实显示时间戳标记。DeepSeek 会接收当前问题、有限历史、证据文字和这些图像。长视频或快速动作可能落在帧间，回答可为「资料不足」。身份、精确动作起点均需证据。
 - 点击回答中的数字引用，可以查看该次证据、打开原图、播放指定时刻或下载固定版本。视频在浏览器内通过 HTTP Range 播放；可播放的编码取决于浏览器。上限为 4K、一小时。超出处理范围的媒体仍可作为文件存储和下载。
 
@@ -77,3 +77,19 @@ DESK_REPORT_DIR=output/text-check node apps/evidence_desk/tests/browser.cjs
 对 LAN 实例将 `DESK_URL` 换成启动器打印的地址。聊天验收包括同会话追问、跨会话上下文隔离、确认删除、刷新、关闭浏览器后恢复、另一浏览器的空会话和历史版本回看。竖屏用桌面 Chromium 的触控模拟。若需验证手机系统键盘、文件选择器及其视频解码器，需要另行使用真机。
 
 接口资料：[Graphon Cloud Search](https://docs.graphon.ai/api/search/search-objects.md)、[Graphon Read Spans](https://docs.graphon.ai/api/search/read-spans.md)、[DeepSeek 视觉输入](https://api-docs.deepseek.com/guides/vision/)。
+
+## 全库问答的证据范围
+
+直接提问即可；手动选择文件会把取证限定到该文件。文件清点的数量由分页清单生成。逐项概述依次读取符合类型的文件，保留每个文件的结果和固定版本引用，大库耗时随文件数增加。清点期间并发上传或移除可能改变随后看到的清单。
+
+事实问答每次最多拆为四个检索问题。带类型的查询每批最多 50 个对象，Cloud 混合检索每批取 20 个片段，再读取每个子问题的前六个候选文件。多个子问题可以分别读取录音和表格。图片和视频无需先命中文字。正文保留可用页码，带时间的转写可播放；视频采样和单文件大小限制见上文。全库单次视觉输入合计最多 32 MiB，每个子问题的文字输入最多 60,000 字。事实检索存在漏检的可能。逐文件清点不受这些候选数限制。
+
+XLSX、XLSM 与 UTF-8 CSV/TSV 可按版本读取原表。引用卡展示工作表、单元格范围、表头、数值与原始格式；下载链接对应当次版本。解析使用工作簿保存的公式缓存值，未缓存的公式不能提供计算结果。原表上限为 12 MiB、解压 64 MiB、累计 20,000 行和 256 列；每次优先读取与问题相关的 24 行。旧版 XLS 和 ODS 依赖 Cloud 可用索引。当前后端调用 Cloud workspace 的 search/read-spans 与 storage 的 objects/presign。Engine collection 接口需要独立部署和密钥。
+
+浏览器验收脚本为 `tests/library.cjs`。先准备原有 make_media.py 的两份样本、合成会议录音和工作簿并上传。录音说 Juniper 核定金额为 46,800 USD；原表「决议」的第二行写入 Juniper、46200、USD。文件分别取名 item-c.wav、item-d.xlsx。macOS 可用 `.venv/bin/python apps/evidence_desk/tests/make_budget.py output/media` 生成这两份样本，需安装 ffmpeg；上传时保留同一份本地 XLSX 供下载摘要比对。清点用例需要库内超过八个真实文件。以下命令从项目根目录运行，报告包含每次问题、实际回答、覆盖对象、打开的版本和播放器时间。
+
+```sh
+export DESK_URL=http://127.0.0.1:8371
+export DESK_REPORT_DIR=output/library-check DESK_TEST_SHEET=output/media/item-d.xlsx
+node apps/evidence_desk/tests/library.cjs videos count image video budget unknown
+```

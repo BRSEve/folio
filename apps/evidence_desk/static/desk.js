@@ -173,20 +173,18 @@ function drawFiles() {
       people.onclick = () => showPeople(f);
       actions.append(people);
     }
-    if (canAsk(f)) {
-      const ask = element(
-        "button",
-        readable(f) ? "精读" : "问此文件",
-        "small-action",
-      );
-      ask.onclick = async () => {
-        await chatReady;
-        await selectFile(f);
-        location.hash = "ask";
-        $("question").focus();
-      };
-      actions.append(ask);
-    }
+    const ask = element(
+      "button",
+      readable(f) ? "精读" : "问此文件",
+      "small-action",
+    );
+    ask.onclick = async () => {
+      await chatReady;
+      await selectFile(f);
+      location.hash = "ask";
+      $("question").focus();
+    };
+    actions.append(ask);
     const download = element("a", null, "small-action");
     download.append(icon("down"));
     download.href = sourceUrl(f);
@@ -230,17 +228,11 @@ function drawFiles() {
     : "文件库为空，上传第一份文件后即可查看索引进度。";
   $("more").hidden = visible >= matches.length;
 }
-function canAsk(f) {
-  return (
-    (readable(f) && f.size <= 96000) ||
-    /\.(png|jpg|jpeg|webp|mp4|webm|mov)$/i.test(f.name)
-  );
-}
 function drawScope() {
   const selected = currentChat?.file;
   const scope = $("scope");
-  scope.replaceChildren(new Option("全库 · Graphon 混合检索", ""));
-  for (const f of files.filter(canAsk)) scope.add(new Option(f.name, f.key));
+  scope.replaceChildren(new Option("全库问答", ""));
+  for (const f of files) scope.add(new Option(f.name, f.key));
   if (selected) {
     if (!files.some((f) => f.key === selected.key))
       scope.add(new Option(selected.name + "（原选择）", selected.key));
@@ -358,6 +350,7 @@ function locationLabel(span) {
       " 页"
     );
   if (span.unit === "frame") return "画面 · " + span.start + " 秒";
+  if (span.unit === "cells") return span.sheet + " · " + span.cells;
   if (span.unit === "image") return "原图";
   if (span.unit === "seconds") return span.start + "–" + span.end + " 秒";
   if (span.unit === "chars")
@@ -384,18 +377,20 @@ function sourceCard(s, id, turnId) {
     entry.append("　", open);
   }
   const video = /\.(mp4|webm|mov)$/i.test(s.name);
-  if (video || /\.(jpg|jpeg|png|webp)$/i.test(s.name)) {
+  const audio = /\.(wav|mp3|m4a|ogg|flac|aac)$/i.test(s.name);
+  if (audio || video || /\.(jpg|jpeg|png|webp)$/i.test(s.name)) {
     const time = ["frame", "seconds"].includes(s.span.unit) ? s.span.start : 0;
     const open = element(
       "button",
-      video ? "播放引用片段" : "查看原图",
+      video || audio ? "播放引用片段" : "查看原图",
       "small-action",
     );
     open.onclick = () => {
       const player =
-        entry.querySelector("img,video") || element(video ? "video" : "img");
+        entry.querySelector("img,video,audio") ||
+        element(audio ? "audio" : video ? "video" : "img");
       player.className = "preview";
-      if (video) {
+      if (video || audio) {
         player.controls = true;
         player.playsInline = true;
         if (!player.hasAttribute("src"))

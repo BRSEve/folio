@@ -12,9 +12,20 @@ from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .access import LAN, check_access
+from .library_qa import READABLE_SHEETS, ask_library
+from . import sheets
+from pathlib import Path
 from .people import recognize
 from .media import preview_type, visual_sources
-from .service import HERE, MAX_BYTES, MODEL_LABEL, Library, answer, check_key
+from .service import (
+    HERE,
+    MAX_BYTES,
+    MODEL_LABEL,
+    TEXT_SUFFIXES,
+    Library,
+    answer,
+    check_key,
+)
 
 
 @asynccontextmanager
@@ -118,7 +129,9 @@ def source(
     if view == "text" and key.lower().endswith(".txt"):
         mime = "text/plain"
     byte_range = (
-        request.headers.get("range") if mime and mime.startswith("video/") else None
+        request.headers.get("range")
+        if mime and mime.startswith(("video/", "audio/"))
+        else None
     )
     if byte_range and not re.fullmatch(
         r"bytes=(?:\d{1,18}-\d{0,18}|-\d{1,18})", byte_range
@@ -160,39 +173,50 @@ def ask(body: Question, request: Request):
     query = previous[-800:] + "\n" + question if previous else question
     images = []
     if body.key is None:
-        sources, warnings = lib.search(query)
-        mode = "search"
+        return ask_library(lib, question, history)
+    key = check_key(body.key)
+    item = lib.metadata(key)
+    if body.version and body.version != item["version"]:
+        raise HTTPException(
+            409, "所选版本已变更，请重新选择文件。旧回答仍可查看原引用。"
+        )
+    if (preview_type(key) or "").startswith(("image/", "video/")):
+        matched_spans = []
+        try:
+            sources, warnings = lib.search(query, key, item["version"], matched_spans)
+        except HTTPException as exc:
+            if exc.status_code not in {429, 502} and not (
+                isinstance(exc.detail, dict)
+                and exc.detail.get("code") == "plan_limit_reached"
+            ):
+                raise
+            sources = []
+            warnings = [{"message": "Graphon 索引检索暂不可用，本次读取所选版本原件。"}]
+        for source, image in visual_sources(lib, item, matched_spans):
+            sources.append(source)
+            images.append((len(sources), image))
+        mode = "media"
+    elif Path(key).suffix.lower() in READABLE_SHEETS:
+        sources, warnings, mode = sheets.rows(lib, item, query), [], "file"
+    elif item["size"] <= 96000 and (
+        item["type"].startswith("text/") or Path(key).suffix.lower() in TEXT_SUFFIXES
+    ):
+        sources, warnings = lib.selected_text(key, item), []
+        mode = "file"
     else:
-        key = check_key(body.key)
-        item = lib.metadata(key)
-        if body.version and body.version != item["version"]:
-            raise HTTPException(
-                409, "所选版本已变更，请重新选择文件。旧回答仍可查看原引用。"
-            )
-        if preview_type(key):
-            matched_spans = []
-            try:
-                sources, warnings = lib.search(
-                    query, key, item["version"], matched_spans
-                )
-            except HTTPException as exc:
-                if exc.status_code not in {429, 502} and not (
-                    isinstance(exc.detail, dict)
-                    and exc.detail.get("code") == "plan_limit_reached"
-                ):
-                    raise
-                sources = []
-                warnings = [
-                    {"message": "Graphon 索引检索暂不可用，本次读取所选版本原件。"}
-                ]
-            for source, image in visual_sources(lib, item, matched_spans):
-                sources.append(source)
-                images.append((len(sources), image))
-            mode = "media"
-        else:
-            sources, warnings = lib.selected_text(key, item), []
-            mode = "file"
-    message, cited = answer(question, sources, history, images)
+        sources, warnings = lib.search(query, key, item["version"])
+        mode = "file"
+    warnings.append(
+        {"message": "当前只核对所选文件。如需从其他文件取证，请切换到全库问答。"}
+    )
+    message, cited = answer(
+        question,
+        sources,
+        history,
+        images,
+        scope=item["key"].split("/")[-1],
+        gaps=[w.get("message", "") for w in warnings],
+    )
     return {
         "answer": message,
         "model": MODEL_LABEL if sources else None,

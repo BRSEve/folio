@@ -1,7 +1,6 @@
 """Prepare version-bound visual evidence for a selected image or video."""
 
 import base64
-import math
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryFile
@@ -21,6 +20,12 @@ MIME = {
     ".mp4": "video/mp4",
     ".webm": "video/webm",
     ".mov": "video/quicktime",
+    ".wav": "audio/wav",
+    ".mp3": "audio/mpeg",
+    ".m4a": "audio/mp4",
+    ".ogg": "audio/ogg",
+    ".flac": "audio/flac",
+    ".aac": "audio/aac",
 }
 DEMUX = {".mp4": "mov", ".mov": "mov", ".webm": "matroska"}
 MAX_FRAMES = 20
