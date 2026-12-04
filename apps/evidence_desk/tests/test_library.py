@@ -1,9 +1,10 @@
 import io
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, MagicMock, patch
 from openpyxl import Workbook
 from fastapi import HTTPException
-from apps.evidence_desk import library_qa as qa
 from apps.evidence_desk import sheets, service
 
 
@@ -20,44 +21,6 @@ def item(i, ext="mp4"):
 
 
 class LibraryTests(unittest.TestCase):
-    def test_all_pages_and_failed_summary_are_counted(self):
-        lib = Mock()
-        files = [item(i) for i in range(11)]
-        lib.files.side_effect = [
-            dict(files=files[:7], nextCursor="more"),
-            dict(files=files[7:], nextCursor=None),
-        ]
-        lib.search.return_value = ([], [])
-
-        def read(lib, f, *args):
-            if f == files[8]:
-                return [], ["解码失败"]
-            return [(qa.locator(f), None)], []
-
-        with patch.object(
-            qa,
-            "plan",
-            return_value={
-                "intent": "summarize",
-                "legs": [{"kind": "video", "query": "summary"}],
-            },
-        ), patch.object(qa, "collect", side_effect=read), patch.object(
-            qa, "answer", return_value=("片段内容 [1]", [1])
-        ):
-            response = qa.ask_library(lib, "分别讲了什么", [])
-        self.assertEqual(len(response["coverage"]), 11)
-        self.assertIn("已摘要 10 个，未完成 1 个", response["answer"])
-        self.assertIn("解码失败", response["coverage"][8]["status"])
-        self.assertEqual(
-            response["evidence"][response["cited"][-1] - 1]["key"], files[-1]["key"]
-        )
-
-    def test_cursor_cycle_never_reports_total(self):
-        lib = Mock()
-        lib.files.return_value = {"files": [], "nextCursor": "repeated"}
-        with self.assertRaises(HTTPException):
-            qa.inventory(lib)
-
     def test_row_preserves_coordinates_headers_and_number_format(self):
         w = Workbook()
         ws = w.active
@@ -69,17 +32,17 @@ class LibraryTests(unittest.TestCase):
         w.save(buf)
         data = buf.getvalue()
         lib = Mock()
-        lib.original.return_value = MagicMock()
-        lib.original.return_value.__enter__.return_value.iter_content.return_value = [
-            data
-        ]
         f = dict(item(0, "xlsx"), size=len(data))
-        result = sheets.rows(lib, f, "P 405")
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "original"
+            path.write_bytes(data)
+            lib.raw_path.return_value = path
+            result = sheets.rows(lib, f, "P 405")
         row = next(r for r in result if r["span"]["cells"] == "A2:B2")
         self.assertIn("B2 Value (USD) = 405.25", row["text"])
         self.assertIn('"$"', row["text"])
         self.assertEqual(row["span"]["sheet"], "Costs")
-        lib.original.assert_called_once_with(f["key"], "v1")
+        lib.raw_path.assert_called_once_with(f)
 
     def test_action_window_is_adjacent_and_pinned(self):
         from apps.evidence_desk.service import evidence, transition_answer
@@ -135,52 +98,3 @@ class LibraryTests(unittest.TestCase):
         with patch("apps.evidence_desk.service.call", side_effect=[hits, read]):
             result, _ = lib.search("budget")
         self.assertEqual(result[0]["span"], dict(span, start=4.2, end=6.4))
-
-    def test_both_clauses_survive_list_classification(self):
-        import json
-
-        response = {
-            "choices": [
-                {
-                    "message": {
-                        "content": json.dumps(
-                            {
-                                "intent": "list",
-                                "legs": [{"kind": "video", "query": "视频"}],
-                            }
-                        )
-                    }
-                }
-            ]
-        }
-        with patch.object(qa, "call", return_value=response), patch.dict(
-            "os.environ", {"DEEPSEEK_API_KEY": "test"}
-        ):
-            self.assertEqual(
-                qa.plan("现在有哪些视频？每个的内容是什么？", [])["intent"], "summarize"
-            )
-            self.assertEqual(qa.plan("现在共有几个视频？", [])["intent"], "list")
-
-    def test_action_referent_does_not_request_timing(self):
-        import json
-
-        response = {
-            "choices": [
-                {
-                    "message": {
-                        "content": json.dumps(
-                            {
-                                "intent": "find",
-                                "action_start": True,
-                                "legs": [{"kind": "video", "query": "person"}],
-                            }
-                        )
-                    }
-                }
-            ]
-        }
-        with patch.object(qa, "call", return_value=response), patch.dict(
-            "os.environ", {"DEEPSEEK_API_KEY": "test"}
-        ):
-            self.assertFalse(qa.plan("拿起杯子的人叫什么名字？", [])["action_start"])
-            self.assertTrue(qa.plan("什么时候拿起杯子？", [])["action_start"])

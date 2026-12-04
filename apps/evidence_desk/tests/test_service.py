@@ -10,6 +10,15 @@ from apps.evidence_desk import service
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_listed_metadata_checks_the_complete_key(self):
+        lib = object.__new__(service.Library)
+        key = "desk/" + "a" * 32 + "/clip.mp4"
+        row = {"kind": "object", "key": key, "versionId": "v1", "sizeBytes": "6",
+               "contentType": "video/mp4", "createdAt": "2026-01-01", "indexing": {"state": "ready"}}
+        with patch.object(lib, "storage_call", return_value={"items": [dict(row, key=key + ".extra"), row]}) as listing:
+            self.assertEqual(lib.listed_metadata(key)["version"], "v1")
+        listing.assert_called_once_with("GET", "/objects", params={"prefix": key, "limit": 20})
+
     def setUp(self):
         self.lib = object.__new__(service.Library)
         self.lib.bucket = "test-bucket"

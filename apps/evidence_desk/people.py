@@ -4,12 +4,12 @@ import base64
 import math
 import os
 from pathlib import Path
-from tempfile import TemporaryFile
 from threading import Lock
 
 from fastapi import HTTPException
 
-from .service import MAX_BYTES, check_key
+from .service import MAX_BYTES
+from .state import key_id
 
 busy = Lock()
 STEP = 0.5
@@ -179,11 +179,11 @@ def scan(file, root, minimum, margin):
 
 
 def recognize(lib, key, version):
-    key = check_key(key)
+    key_id(key)
     item = lib.metadata(key)
     if item["version"] != version:
         raise HTTPException(409, "文件版本已变更，请刷新")
-    if not key.lower().endswith(".mp4") or not 0 < item["size"] <= MAX_BYTES:
+    if not item["name"].lower().endswith(".mp4") or not 0 < item["size"] <= MAX_BYTES:
         raise HTTPException(415, "请选择不超过 100 MiB 的 MP4")
     root = os.getenv("FOLIO_FACE_HOME")
     if not root:
@@ -198,15 +198,8 @@ def recognize(lib, key, version):
         margin = float(os.getenv("FOLIO_FACE_MARGIN", "0.08"))
         if not (0 < minimum <= 1 and 0 <= margin <= 1):
             raise HTTPException(503, "识别阈值配置无效")
-        with TemporaryFile() as file, lib.original(key, version) as response:
-            for chunk in response.iter_content(65536):
-                if file.tell() + len(chunk) > item["size"]:
-                    raise HTTPException(502, "原件长度异常")
-                file.write(chunk)
-            if file.tell() != item["size"]:
-                raise HTTPException(502, "原件不完整")
-            file.seek(0)
-            events = scan(file, Path(root), minimum, margin)
+        with lib.raw_path(item).open("rb") as file:
+            events = scan(file, Path(root) / lib.owner, minimum, margin)
         return {
             "key": key,
             "version": version,

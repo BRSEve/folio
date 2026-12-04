@@ -10,9 +10,9 @@ from apps.evidence_desk import people
 
 class VideoTests(unittest.TestCase):
     def setUp(self):
-        self.key = "desk/" + "a" * 32 + "/clip.mp4"
+        self.key = "a" * 32
         self.lib = Mock()
-        self.lib.metadata.return_value = {"version": "v1", "size": 5}
+        self.lib.metadata.return_value = {"version": "v1", "size": 5, "name": "clip.mp4"}
         self.config = patch.dict("os.environ", {"FOLIO_FACE_HOME": "/nonexistent"})
         self.config.start()
         self.addCleanup(self.config.stop)
@@ -21,7 +21,7 @@ class VideoTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as exc:
             people.recognize(self.lib, self.key, "v0")
         self.assertEqual(exc.exception.status_code, 409)
-        self.lib.original.assert_not_called()
+        self.lib.raw_path.assert_not_called()
 
     def test_size_and_concurrency_guards_skip_download(self):
         with people.busy, self.assertRaises(HTTPException) as exc:
@@ -31,7 +31,7 @@ class VideoTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as exc:
             people.recognize(self.lib, self.key, "v1")
         self.assertEqual(exc.exception.status_code, 415)
-        self.lib.original.assert_not_called()
+        self.lib.raw_path.assert_not_called()
 
     def test_foreign_key_blocked_before_metadata(self):
         with self.assertRaises(HTTPException):
@@ -39,15 +39,12 @@ class VideoTests(unittest.TestCase):
         self.lib.metadata.assert_not_called()
 
     def test_truncated_download_releases_lock(self):
-        self.lib.original.return_value = MagicMock()
-        self.lib.original.return_value.__enter__.return_value.iter_content.return_value = [
-            b"abc"
-        ]
+        self.lib.raw_path.side_effect = HTTPException(503, "原件暂时不可用。")
         with patch.dict(
             "sys.modules", {"cv2": Mock(error=OSError), "av": Mock(FFmpegError=OSError)}
         ), self.assertRaises(HTTPException) as exc:
             people.recognize(self.lib, self.key, "v1")
-        self.assertEqual(exc.exception.status_code, 502)
+        self.assertEqual(exc.exception.status_code, 503)
         self.assertFalse(people.busy.locked())
 
     def test_no_overlap_for_separate_faces(self):

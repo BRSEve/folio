@@ -19,18 +19,16 @@ def rows(lib, item, query):
     ceiling = 12 * 1024 * 1024
     if item["size"] > ceiling:
         raise HTTPException(413, "原表超过 12 MiB 解析上限。")
-    with lib.original(item["key"], item["version"]) as response:
-        raw = BytesIO()
-        for block in response.iter_content(65536):
-            raw.write(block)
-            if raw.tell() > ceiling:
-                raise HTTPException(413, "原表超过 12 MiB。")
-    if raw.tell() != item["size"]:
+    with lib.raw_path(item).open("rb") as source:
+        content = source.read(ceiling + 1)
+    if len(content) > ceiling:
+        raise HTTPException(413, "原表超过 12 MiB。")
+    if len(content) != item["size"]:
         raise HTTPException(502, "未读到完整原表。")
-    raw.seek(0)
+    raw = BytesIO(content)
     book = None
     try:
-        suffix = Path(item["key"]).suffix.lower()
+        suffix = Path(item["name"]).suffix.lower()
         if suffix in {".csv", ".tsv"}:
             reader = csv.reader(
                 StringIO(raw.read().decode("utf-8-sig")),
@@ -82,7 +80,7 @@ def rows(lib, item, query):
                     sheet=title,
                     cells=f"A{number}:{get_column_letter(len(cells))}{number}",
                 )
-                ranked.append((score, count, evidence(span, text[:4500])))
+                ranked.append((score, count, evidence(span, text[:4500], item["name"])))
                 if len(ranked) > 64:
                     ranked = sorted(ranked, key=lambda r: (-r[0], r[1]))[:24]
         return [r[2] for r in sorted(ranked, key=lambda r: (-r[0], r[1]))[:24]]

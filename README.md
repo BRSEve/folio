@@ -1,95 +1,159 @@
 # Folio 证据工作台
 
-Folio 是局域网共享文件库。Graphon Cloud 保存原件、建立索引并检索证据，DeepSeek V4.1 Flash 根据文字、图片和视频采样帧回答问题。FastAPI 同时提供 API 和网页。桌面浏览器与手机无需安装客户端。
+Folio 在主机的私有目录保存原件、不可变版本和聊天。每个账户使用独立的 Graphon Cloud 私有索引桶。DeepSeek V4.1 Flash 根据 Graphon Cloud 返回的命中与片段回答。浏览器通过 HTTPS 登录，同一账户可从手机或电脑恢复聊天和引用。
 
-## 安装与启动
+## 安装与建号
 
-在仓库根目录运行。需要 Python 3.11、启用索引的 Graphon Cloud 私有桶、该工作区的 editor 应用密钥、DeepSeek API 密钥，以及到两个服务的网络连接。浏览器也需能直连 Graphon 的 HTTPS 预签名上传地址。
+在仓库根目录操作。需要 Python 3.11、Graphon 工作区应用密钥、DeepSeek API 密钥和主机到两项服务的网络连接。
 
 ```sh
 python3.11 -m venv .venv
 .venv/bin/python -m pip install -r apps/evidence_desk/requirements.txt
-cp apps/evidence_desk/.env.example apps/evidence_desk/.env
 ```
 
-使用 uv 时也可以用 `uv venv --python 3.11 .venv` 创建环境，再用 `uv pip install --python .venv/bin/python -r apps/evidence_desk/requirements.txt` 安装同一组依赖。
-
-用编辑器填写配置，也可以在启动进程的环境中设置。环境变量优先。已有配置可用 `FOLIO_ENV_FILE` 指向工作台静态目录以外的文件。
+将 `.env.example` 复制到 `apps/evidence_desk/.env` 并用编辑器填写。可以用 `FOLIO_ENV_FILE` 指向主机上的私有配置文件。进程环境优先。
 
 | 配置 | 用途 |
 | --- | --- |
-| `GRAPHON_WORKSPACE_ID` | Graphon 工作区 ID |
-| `GRAPHON_BUCKET_ID` | 已启用索引的桶 ID |
-| `GRAPHON_API_KEY` | 工作区 editor 应用密钥 |
-| `DEEPSEEK_API_KEY` | 调用 `deepseek-flash` 的密钥 |
+| `GRAPHON_WORKSPACE_ID` | Graphon Cloud 工作区 ID |
+| `GRAPHON_API_KEY` | 主机应用密钥，使用能读写对象的 editor 权限 |
+| `DEEPSEEK_API_KEY` | `deepseek-flash` 模型密钥 |
+| `FOLIO_DATA_DIR` | 私有持久卷路径，默认 `apps/evidence_desk/data`。目录仅服务账户可访问，模式 `0700` |
+| `FOLIO_TRACE_FILE` | 可选的私有 JSONL 计时路径。记录请求标识、状态、阶段耗时与计数 |
 
-需要新建桶时，可用 Graphon CLI 的 `graphon whoami` 核对当前账号，然后执行 `graphon --workspace WORKSPACE_ID buckets create BUCKET_NAME --permission private --indexing enabled`，再用 `buckets get BUCKET_NAME` 读取 ID。
+管理员为每人预建一个私有、启用索引的桶。核对工作区、桶的权限及索引设置后，用桶 ID 建号。密码由终端交互输入。每个桶 ID 只能分配一次。
 
-**局域网共享。** 将下例中的 IP 换成主机连接该局域网的 IPv4。macOS 可在「系统设置 → 网络 → 当前连接 → 详细信息 → TCP/IP」查看，Linux 可用 `ip -brief -4 addr`。启动器会打印完整手机访问地址。
+```sh
+graphon --workspace WORKSPACE_ID buckets create ACCOUNT_BUCKET --permission private --indexing enabled
+graphon --workspace WORKSPACE_ID buckets get ACCOUNT_BUCKET
+export FOLIO_DATA_DIR=/path/to/private/folio
+.venv/bin/python -m apps.evidence_desk.admin add-user ACCOUNT --bucket BUCKET_ID
+```
+
+## HTTPS 启动
+
+将证书和私钥放在静态目录外。证书 SAN 包含要访问的局域网 IP 或主机名，手机和电脑都要信任签发证书的 CA。用 DNS 名访问时设置 `FOLIO_TLS_NAME`，并让局域网 DNS 将该名称指向下方绑定的 IP。
 
 ```sh
 export FOLIO_LAN_IP=192.168.1.50
+export FOLIO_TLS_CERT=/path/to/folio-cert.pem
+export FOLIO_TLS_KEY=/path/to/folio-key.pem
 .venv/bin/python -m apps.evidence_desk.run_lan
 ```
 
-同一局域网的手机在浏览器打开 `http://192.168.1.50:8371/`（替换为实际 IP）。主机防火墙需允许 TCP 8371，Wi-Fi 需允许客户端之间通信。所有可连接此端口的私网客户端共享同一文件库，均可上传、查看、下载、移除文件和消耗模型配额。部署在受信任的网络，HTTP 流量在传输中是明文。服务绑定指定私网地址，校验实际连接对端、Host、浏览器 Origin 和上传长度、类型与文件名。浏览器写请求使用同源 JSON。浏览器只收到限对象和操作的预签名上传地址，两项服务密钥由后端持有。
+手机打开启动器打印的 HTTPS 地址。主机防火墙需允许所用局域网的 TCP 8371，Wi-Fi 需允许客户端间通信。启动器只绑定指定私网 IPv4，使用实际连接对端与 Host 校验，要求所有写操作来自同源。浏览器登录使用 `Secure`、`HttpOnly`、`SameSite=Strict` 会话 Cookie。
 
-**仅在主机访问。** 在仓库根目录运行以下命令，然后打开 `http://127.0.0.1:8371/`。
+本机开发可以使用含 `127.0.0.1` SAN 的测试证书和独立端口。
 
 ```sh
 unset FOLIO_LAN_IP
-.venv/bin/python -m uvicorn apps.evidence_desk.app:app --host 127.0.0.1 --port 8371 --no-proxy-headers
+.venv/bin/python -m uvicorn apps.evidence_desk.app:app \
+  --host 127.0.0.1 --port 18372 --no-proxy-headers \
+  --ssl-certfile /path/to/dev-cert.pem --ssl-keyfile /path/to/dev-key.pem
 ```
 
-## 文件、聊天与引用
+每个数据目录运行一个服务进程。SQLite 使用 WAL，已保存的文件、索引任务和聊天会跨重启恢复。后台以版本固定的对象键同步，通过重试查询现有对象和索引状态。若 Graphon 仍报告已同步对象的索引失败，界面显示服务返回的原因，主机保留该版本供下载与重试核对。
 
-- 文件库支持拖放和多选上传，单文件上限为 100 MiB。文件行展示 Graphon 的索引状态、索引错误、下载和移除确认。文件使用独立 UUID。移除影响所有库访问者。
-- 证据问答支持新建、切换、重命名、删除会话。手机点「聊天列表」展开或收起。会话、草稿、已选文件与每条回答的证据保存在该浏览器的 IndexedDB 中，上次选中的会话保存在同源本地存储中。不同设备、浏览器配置和访问地址的聊天分别保存。清除站点数据会删除本地聊天。
-- 后端按请求使用当前会话最近八轮完整问答来理解追问。默认「全库问答」使用 DeepSeek 规划清点、逐文件概述或内容取证。清点遍历 `desk/` 清单的全部分页，按文件键计数；逐项概述记录每个原件的摘要或失败原因。内容问题按取证对象分别做 Graphon Cloud 混合检索，再按命中版本读取原件、转写或正文。小型 UTF-8 文本可以直接精读。回答引用保留原始键、版本和片段，当次读取的证据文本同会话保存。打开原件始终请求记录的版本，仍需 Graphon 保留该版本。
-- 选中 JPG、PNG、WebP、MP4、WebM 或 MOV 后可以直接问画面问题。后端先按键和版本查 Graphon 的相关片段，读取可用索引文字；同时读取同一版本的原件。图片缩放后交给 DeepSeek；视频根据索引时间段和视频时间线选取最多 20 个采样帧，以真实显示时间戳标记。DeepSeek 会接收当前问题、有限历史、证据文字和这些图像。长视频或快速动作可能落在帧间，回答可为「资料不足」。身份、精确动作起点均需证据。
-- 点击回答中的数字引用，可以查看该次证据、打开原图、播放指定时刻或下载固定版本。视频在浏览器内通过 HTTP Range 播放；可播放的编码取决于浏览器。上限为 4K、一小时。超出处理范围的媒体仍可作为文件存储和下载。
+## 文件和问答
 
-## 可选的出镜人物比对
+- 文件上传先写入 Folio 私有目录并记录 SHA-256，单文件上限 100 MiB。界面单独显示原件已保存和索引状态。文件行可上传新版本，已有引用仍打开保存时的版本。
+- 提问、追问、清点和逐项摘要都使用同一条聊天链路。Folio 把当前问题与有权限的对话历史发送给 Graphon Cloud。Graphon 的搜索接口最多接受 32,000 字符，超出时保留最近上下文和完整的当前问题。
+- 个人文件、单文件和全库问答对每个所选库检索一页混合排序结果（10 个 passage）。Folio 核对访问权限和版本，读取这页全部命中的正文与原始片段，并跟完片段续页。DeepSeek 收到原始排名、位置、正文、转写、媒体引用和聊天上下文。个人相册或共享视频版本清单已保存的拍摄时间以 `folioCapturedAt` 附在引用旁。搜索结果代表这次召回范围，全库文件数可从文件库查看。
+- 聊天正文逐字展示 DeepSeek 的最终回答。独立的「召回证据」区按回包顺序列出证据片段和可打开的原件版本。作答提示词按题目所问的字段和精度组织答案，查找 ATM-Bench 记忆时使用召回对象的原始记忆 ID。提示词是 Folio 的实现选择，参考了 [ATM-Bench 评分规则](https://github.com/JingbiaoMei/ATM-Bench/blob/main/memqa/utils/evaluator/README.md)和[公开榜单答案](https://atmbench.github.io/docs/graphon-v1/deep-deepseek-v4.1-flash/predictions.json)。
+- DeepSeek 直接读取支持的图片。PDF 等文档片段通过 DeepSeek Files API 上传，解析后的附件保留一小时。支持的 WAV、Ogg 录音通过 DeepSeek ASR 转写。每个命中的视频版本额外调用一次 Graphon `ask`（HTTP `/answer`），请求描述命中时间段的画面、逐字辨认可见文字并标明时间引用。DeepSeek 同时收到原片段、可用转写、Graphon 的完整描述和来源。描述失败时会标明原因，原始命中仍会传递。其他仅能传递链接的格式也会在聊天中标明。
+- 聊天显示并保存 DeepSeek 返回的回答。数字引用打开对应文件版本。上游请求失败时，该轮显示失败原因，可以重试。
+- 点击引用可查看文字与位置、打开原图、查看视频证据帧，或者用 HTTP Range 跳转播放。支持 JPG、PNG、WebP、MP4、WebM、MOV 和常见音频的浏览器预览。可解码的视频上限为 4K 和一小时。
+- 「移除」会将文件从当前清单和检索候选中移除。保留的版本仍可从自己的历史引用打开。按策略需要永久清理时，由管理员核对账户、文件 ID 和版本后执行 `admin purge-version ACCOUNT FILE_ID VERSION_ID --confirm-version VERSION_ID`。引用显示「版本已删除」，后台清理该版本的原件、缓存和 Cloud 对象。
 
-在主机执行 `.venv/bin/python -m pip install -r apps/evidence_desk/requirements-video.txt`。在静态目录之外设置 `FOLIO_FACE_HOME`。其中放入两个 OpenCV 模型，以及 `refs/<姓名或身份标签>/` 中每人至少两张独立、经授权且只有一张清晰人脸的 JPG/PNG 参考照。
+### 仅 ATM-Bench 的结构化聊天
 
-| 主机文件 | 下载源 | SHA-256 |
-| --- | --- | --- |
-| `yunet.onnx` | [OpenCV YuNet](https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx) | `8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4` |
-| `sface.onnx` | [OpenCV SFace](https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx) | `0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79` |
+线上共享库使用 `atm-bench-raw-meta-v1`。将 `FOLIO_ATM_BENCH_OBJECT_CATALOG` 指向该桶的完整入库清单，并与桶 ID、访问账户、DeepSeek 授权一起配置。清单格式为 `{"bucket":"桶 ID","objects":[{"id":"原始记忆 ID","key":"对象键","version":"对象版本"}]}`，每个媒体原件、附文和邮件各占一项。发布新桶版本时同时更新清单。清单只保存对象身份和版本。
 
-文件行的「出镜人物」支持最多 120 秒的单轨 H.264 MP4。在主机抽帧并比对参考人脸，输出标签或「未知」、时间段和证据帧。参考照和特征在主机处理。
+选择「仅 ATM-Bench」后，首轮检索保留提交题面的首尾空白，追问携带已授权的对话上下文。`retrieval.query` 保存实际搜索文本。每轮向 Graphon 发送一次整桶混合对象搜索，取前 50 个对象。按原排名保留首次出现的 10 个不同记忆 ID，候选不足时使用实际数量。邮件按固定版本读取完整 UTF-8 原文。照片和视频从同 ID 的固定版本附文读取完整字段，无附文的媒体读取原件的对象元数据并校验版本。已有的视频拍摄时间取自同版本清单。进程可复用已读取的不可变版本。
 
-## 测试
+DeepSeek 输入包含按入选顺序排列的 `memories` 和 `question`。作答模型为 `deepseek-flash`，请求显式设置 `thinking.type=enabled`、`reasoning_effort=high`。聊天保存和展示模型的最终正文。每轮的 `retrieval.results` 保存全页排名、对象键、版本和记忆 ID，`retrieval.selectedMemoryIds` 保存实际输入顺序。`generation` 记录提供方响应 ID、用量和结构化用户消息的 SHA-256。证据卡保留原件入口、版本、首次命中排名，以及用于补全的附文版本。
 
-离线单元测试可直接运行。浏览器联调需要运行中的服务、可用配额与 Node.js，测试会上传合成样本。图片和无声动画由脚本生成，文件名不含答案。测试会保存实际问题、回答、版本、截图和视频播放位置到本机输出目录。
+### 接入 ATM-Bench
+
+管理员在 Folio 的 `.env` 中加入以下两项并重启服务。示例桶 ID 对应本工作区的原始素材桶 `atm-bench-raw-v1`。请按实际工作区和账户替换配置。
 
 ```sh
-.venv/bin/python -m unittest discover -s apps/evidence_desk/tests -v
+FOLIO_ATM_BENCH_BUCKET_ID=bkt4mK0k34P3w
+FOLIO_ATM_BENCH_USERS=alice,bob
+```
+
+获授权账户在「文件库」看到只读的「ATM-Bench 文件库」，可以按邮件、图片或视频分页浏览、查看索引状态和下载固定版本。默认「全库问答」同时检索个人文件和 ATM-Bench。也可选择「仅 ATM-Bench」或「仅个人文件库」。两个库分别保持 Graphon 返回的顺序，结果合并交给 DeepSeek。ATM-Bench 的完整目录可在文件库分页查看。
+
+ATM-Bench 原件保存在 Graphon。数据所有者允许把召回的全部内容（含图片、视频片段链接、正文和其他附件）交给 DeepSeek 后，管理员设置 `FOLIO_ATM_BENCH_ALLOW_DEEPSEEK=1` 并重启服务。该设置仅对已获共享库访问权限的账户生效。关闭时，全库问答仍可使用个人文件。
+
+若主机已有经过确认的 ATM-Bench 视频原件，可以设置 `FOLIO_ATM_BENCH_LOCAL_VIDEO_MANIFEST` 指向主机私有 JSON 文件。它包含 `bucket`、`root` 和按 Graphon 对象键索引的 `versions`，每项记录 `version`、`size`（字节）、`sha256` 和可选 `capturedAt`。Folio 对 Graphon 给定的桶、键和版本核对本地快照的大小与 SHA-256，再从快照处理播放范围。没有已核验的同版本副本时通过 Graphon 读取原件。
+
+工作区的应用密钥由 Folio 持有。账户授权撤回或来源桶变更后，对应历史回答和原件访问停止提供。
+
+ATM-Bench 桶只能用作共享来源。为各账户建号时仍需各自的私有桶。
+
+可选出镜人物比对使用 `requirements-video.txt`。在私有的 `FOLIO_FACE_HOME/<账户ID>/` 放置 YuNet、SFace 权重及经授权的 `refs/<标签>/` 参考照，每人至少两张。该功能读取所属账户的固定版本 MP4，支持最多 120 秒的单轨 H.264。模型文件分别命名 `yunet.onnx` 和 `sface.onnx`。
+
+## 旧库与聊天迁移
+
+主机已有相册原件时，可以把已核对的清单导入指定个人账户。清单是 JSON 数组，每项包括相对于原件根目录的 `path`、原文件名 `name`、媒体类型 `mime`、字节数 `size`、`sha256` 和可选 ISO 拍摄时间 `capturedAt`。优先从相册的资产记录解析原件，排除派生预览和应用数据。
+
+```sh
+.venv/bin/python -m apps.evidence_desk.admin import-album ACCOUNT --root /path/to/originals --manifest /path/to/album.json
+.venv/bin/python -m apps.evidence_desk.admin import-album ACCOUNT --root /path/to/originals --manifest /path/to/album.json --apply --report /private/path/import-receipt.jsonl
+```
+
+使用服务的 `FOLIO_DATA_DIR`。该命令验证原件哈希，把原件写入私有存储并排入常规 Graphon 索引队列。重复运行同一清单时复用账户内同内容的版本。导入的版本按需参与问答，导入和索引阶段不调 DeepSeek 生成摘要。可用 `FOLIO_BACKGROUND_WORKERS` 调整后台并行数，默认 2，上限 16。
+
+以经确认的归属清单作为输入。清单每行提供账户、旧对象键和旧版本，可加原件预期 SHA-256。一个旧文件的多个版本按从旧到新的顺序排列，最后一项成为当前版本。
+
+```json
+[
+  {
+    "owner": "ACCOUNT",
+    "key": "desk/00000000000000000000000000000001/item.txt",
+    "version": "ver_example"
+  }
+]
+```
+
+先预览，再应用。进程使用同一个 `FOLIO_DATA_DIR`。
+
+```sh
+.venv/bin/python -m apps.evidence_desk.admin migrate --bucket OLD_BUCKET_ID --manifest /private/path/manifest.json
+.venv/bin/python -m apps.evidence_desk.admin migrate --bucket OLD_BUCKET_ID --manifest /private/path/manifest.json --apply
+```
+
+迁移逐条校验旧版本和新增字节，保存旧到新版本映射，并排队同步到目标私有桶。重复执行同一清单会复用已迁移版本。切换前核对哈希、索引状态和引用。
+
+旧聊天要从**原访问地址及原浏览器配置**打开 `/legacy-export.html`，主动下载 JSON。HTTPS 与旧 HTTP 地址各有独立 IndexedDB。完成文件与版本映射后，在新版聊天列表选「导入旧聊天」。服务端逐一验证引用归属。涉及无法核对引用的回复保留问题和状态提示。导出文件含聊天与证据，请放在私有目录。
+
+### 回滚
+
+切换前停止写入并备份整个 `FOLIO_DATA_DIR`，同时记录旧桶、目标桶映射、代码版本和证书配置。旧共享桶保留作只读迁移来源。新旧服务可用独立端口和卷并行验收，完成归属核对前继续使用旧入口。
+
+切换后的回滚先暂停新版写入，备份切换后的 SQLite、原件和映射，再切回已验证的账户隔离版本及其数据副本。恢复数据备份时需保留并核对备份点后的新增操作。若只有旧共享版可用，可进入维护窗口从私有备份恢复新版。避免把私人文件卷配置给共享版。
+
+## 测试与计时
+
+```sh
+.venv/bin/python -B -m unittest discover -s apps/evidence_desk/tests -v
 npm install --prefix apps/evidence_desk/tests
 apps/evidence_desk/tests/node_modules/.bin/playwright-core install chromium
-.venv/bin/python apps/evidence_desk/tests/make_media.py output/media
-export DESK_URL=http://127.0.0.1:8371
-DESK_REPORT_DIR=output/chat-check node apps/evidence_desk/tests/chats.cjs output/media
-DESK_REPORT_DIR=output/text-check node apps/evidence_desk/tests/browser.cjs
 ```
 
-对 LAN 实例将 `DESK_URL` 换成启动器打印的地址。聊天验收包括同会话追问、跨会话上下文隔离、确认删除、刷新、关闭浏览器后恢复、另一浏览器的空会话和历史版本回看。竖屏用桌面 Chromium 的触控模拟。若需验证手机系统键盘、文件选择器及其视频解码器，需要另行使用真机。
-
-接口资料：[Graphon Cloud Search](https://docs.graphon.ai/api/search/search-objects.md)、[Graphon Read Spans](https://docs.graphon.ai/api/search/read-spans.md)、[DeepSeek 视觉输入](https://api-docs.deepseek.com/guides/vision/)。
-
-## 全库问答的证据范围
-
-直接提问即可；手动选择文件会把取证限定到该文件。文件清点的数量由分页清单生成。逐项概述依次读取符合类型的文件，保留每个文件的结果和固定版本引用，大库耗时随文件数增加。清点期间并发上传或移除可能改变随后看到的清单。
-
-事实问答每次最多拆为四个检索问题。带类型的查询每批最多 50 个对象，Cloud 混合检索每批取 20 个片段，再读取每个子问题的前六个候选文件。多个子问题可以分别读取录音和表格。图片和视频无需先命中文字。正文保留可用页码，带时间的转写可播放；视频采样和单文件大小限制见上文。全库单次视觉输入合计最多 32 MiB，每个子问题的文字输入最多 60,000 字。事实检索存在漏检的可能。逐文件清点不受这些候选数限制。
-
-XLSX、XLSM 与 UTF-8 CSV/TSV 可按版本读取原表。引用卡展示工作表、单元格范围、表头、数值与原始格式；下载链接对应当次版本。解析使用工作簿保存的公式缓存值，未缓存的公式不能提供计算结果。原表上限为 12 MiB、解压 64 MiB、累计 20,000 行和 256 列；每次优先读取与问题相关的 24 行。旧版 XLS 和 ODS 依赖 Cloud 可用索引。当前后端调用 Cloud workspace 的 search/read-spans 与 storage 的 objects/presign。Engine collection 接口需要独立部署和密钥。
-
-浏览器验收脚本为 `tests/library.cjs`。先准备原有 make_media.py 的两份样本、合成会议录音和工作簿并上传。录音说 Juniper 核定金额为 46,800 USD；原表「决议」的第二行写入 Juniper、46200、USD。文件分别取名 item-c.wav、item-d.xlsx。macOS 可用 `.venv/bin/python apps/evidence_desk/tests/make_budget.py output/media` 生成这两份样本，需安装 ffmpeg；上传时保留同一份本地 XLSX 供下载摘要比对。清点用例需要库内超过八个真实文件。以下命令从项目根目录运行，报告包含每次问题、实际回答、覆盖对象、打开的版本和播放器时间。
+测试账户各使用一个隔离 Graphon 桶。`DESK_TEST_ACCOUNTS` 为仅本机可读的目录，包含 `account-a.json`、`account-b.json`，字段为 `username` 和 `password`。下列脚本使用测试 HTTPS 证书与合成素材。
 
 ```sh
-export DESK_URL=http://127.0.0.1:8371
-export DESK_REPORT_DIR=output/library-check DESK_TEST_SHEET=output/media/item-d.xlsx
-node apps/evidence_desk/tests/library.cjs videos count image video budget unknown
+export DESK_URL=https://127.0.0.1:18372
+export DESK_REPORT_DIR=/path/to/test-output
+export DESK_TEST_ACCOUNTS=/path/to/private/test-accounts
+FOLIO_BENCH_MODE=after node apps/evidence_desk/tests/benchmark.cjs
+node apps/evidence_desk/tests/private.cjs prepare
+# 重启同一测试实例后
+node apps/evidence_desk/tests/private.cjs restart
 ```
+
+`benchmark.cjs` 读取报告目录的 `fixtures/` 和 `fixture-manifest.json`，用默认全库入口记回答、引用、打开原件和播放时间。设置 `FOLIO_TRACE_FILE` 后可按 `X-Folio-Trace` 拼接服务端阶段记录。`private.cjs` 针对已准备 `item-b.mp4`、`item-e.txt` 的测试库，创建测试聊天、更新素材版本并验证账户间拒绝、同账户换浏览器和重启恢复。原有 `browser.cjs`、`chats.cjs`、`library.cjs` 保留供旧流程复现。
+
+接口使用 Graphon Cloud workspace 的 `search`、`read-spans` 和 storage 的 `objects`、`presign`。聊天按 Graphon 返回的固定版本读取召回片段。文件下载、预览和后台文件摘要有各自的原件读取路径。
